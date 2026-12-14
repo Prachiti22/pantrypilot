@@ -86,8 +86,9 @@ class RecipeLinkServiceTest {
         assertThat(lines.get(0).unit()).isEqualTo(Unit.G);
         assertThat(lines.get(2).quantity()).isEqualByComparingTo("1");
         assertThat(lines.get(2).unit()).isEqualTo(Unit.COUNT);
-        assertThat(lines.get(3).quantity()).isEqualByComparingTo("0.5");
+        assertThat(lines.get(3).quantity()).isEqualByComparingTo("1");
         assertThat(lines.get(4).quantity()).isEqualByComparingTo("30");
+        assertThat(result.warnings()).contains("Rounded to whole items: onion 0.5 to 1.");
         assertThat(result.meta()).containsEntry("method", "STRUCTURED_DATA").containsEntry("scale", "0.5");
     }
 

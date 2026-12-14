@@ -68,7 +68,7 @@ class HomeScreen extends StatelessWidget {
                 ),
             ]),
             Section('Cook now', children: [
-              if (cook.isEmpty) const Empty('No saved recipe can be made from what is here yet.'),
+              if (cook.isEmpty) const Empty('No recipe can be made from what is here yet.'),
               for (final recipe in cook.take(5))
                 ListTile(
                   dense: true,
@@ -77,6 +77,8 @@ class HomeScreen extends StatelessWidget {
                   subtitle: Text((recipe['missing'] as List).isEmpty
                       ? 'You have everything'
                       : 'Missing: ${(recipe['missing'] as List).join(', ')}'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => _cook(context, recipe as Map<String, dynamic>, reload),
                 ),
             ]),
             Section('Recent', children: [
@@ -87,6 +89,59 @@ class HomeScreen extends StatelessWidget {
           ]);
         },
       );
+
+  /// Shows what the recipe uses and, once confirmed, takes it out of the pantry as a cooked meal.
+  Future<void> _cook(BuildContext context, Map<String, dynamic> recipe, Future<void> Function() reload) async {
+    final base = (recipe['servings'] as num?)?.toInt() ?? 1;
+    final servings = TextEditingController(text: '$base');
+    final items = (recipe['ingredients'] as List? ?? []).cast<Map<String, dynamic>>();
+    List<Map<String, dynamic>> scaled() {
+      final factor = (int.tryParse(servings.text) ?? base) / base;
+      return [
+        for (final i in items)
+          if (i['quantity'] != null) {'name': i['name'], 'quantity': (i['quantity'] as num) * factor, 'unit': i['unit']},
+      ];
+    }
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: Text('Cook ${recipe['title']}'),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            TextField(
+              controller: servings,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Servings'),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 12),
+            for (final line in scaled()) Text('${line['name']}  ${quantity(line['quantity'], line['unit'])}'),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Cook')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    final made = int.tryParse(servings.text);
+    if (made == null || made < 1) {
+      toast(context, 'Enter how many servings you made');
+      return;
+    }
+    final done = await attempt(
+        context,
+        () => session.guard(() => session.api.post('/api/core/households/${household.id}/consume', {
+              'strict': false,
+              'dishName': recipe['title'],
+              'servings': made,
+              'lines': scaled(),
+            })),
+        done: 'Cooked ${recipe['title']}');
+    if (done) await reload();
+  }
 
   static String _days(int? days) => switch (days) {
         null => '',

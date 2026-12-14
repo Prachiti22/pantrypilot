@@ -103,7 +103,11 @@ class InsightsFeaturesTest {
                 {"lines":[{"name":"egg","quantity":2,"unit":"COUNT"}]}
                 """);
         assertThat(request(get(url), null).findValuesAsText("title")).contains("Scrambled eggs");
-        assertThat(request(get(url), null).findValuesAsText("title")).contains("Scrambled eggs");
+        JsonNode eggs = request(get(url), null).get(0);
+        assertThat(eggs.get("title").asText()).isEqualTo("Scrambled eggs");
+        assertThat(eggs.at("/ingredients/0/name").asText()).isEqualTo("egg");
+        assertThat(eggs.at("/ingredients/0/quantity").decimalValue()).isEqualByComparingTo("2");
+        assertThat(eggs.at("/ingredients/0/unit").asText()).isEqualTo("COUNT");
     }
 
     @Test

@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:pantrypilot_app/api.dart';
 import 'package:pantrypilot_app/main.dart';
 import 'package:pantrypilot_app/screens/pantry.dart';
+import 'package:pantrypilot_app/screens/review.dart';
 import 'package:pantrypilot_app/session.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -55,7 +56,15 @@ Map<String, Object?> signedInRoutes() => {
         }
       ],
       'GET /api/insights/households/7/cook-now': [
-        {'title': 'Scrambled eggs', 'url': 'x', 'servings': 1, 'missing': []}
+        {
+          'title': 'Scrambled eggs',
+          'url': 'x',
+          'servings': 1,
+          'missing': [],
+          'ingredients': [
+            {'name': 'egg', 'quantity': 2, 'unit': 'COUNT'}
+          ]
+        }
       ],
       'GET /api/insights/households/7/notifications': [
         {'id': 1, 'kind': 'COOKED', 'message': 'Pat cooked Omelette.', 'at': '2026-12-01T08:00:00Z'}
@@ -176,5 +185,53 @@ void main() {
     expect(jsonDecode(server.last('POST', '/api/auth/password-reset/confirm').body),
         {'code': 'ABCDE23456', 'password': 'fresh password'});
     expect(find.text('Password changed. Sign in with the new one.'), findsOneWidget);
+  });
+
+  testWidgets('cooking a suggestion takes its ingredients out for the servings chosen', (tester) async {
+    final server = await start(tester, signedIn: true);
+    server.routes['POST /api/core/households/7/consume'] = {'txnId': 10, 'cost': 1, 'shortfalls': []};
+    await tester.tap(find.text('Scrambled eggs'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Servings'), '3');
+    await tester.pumpAndSettle();
+    expect(find.text('egg  6'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Cook'));
+    await tester.pumpAndSettle();
+
+    final body = jsonDecode(server.last('POST', '/api/core/households/7/consume').body);
+    expect(body['dishName'], 'Scrambled eggs');
+    expect(body['servings'], 3);
+    expect(body['lines'], [
+      {'name': 'egg', 'quantity': 6, 'unit': 'COUNT'}
+    ]);
+  });
+
+  testWidgets('confirming a proposal leaves out lines that are not in the catalog', (tester) async {
+    final server = await start(tester, signedIn: true);
+    server.routes['PUT /api/core/pending/5/lines'] = {};
+    server.routes['POST /api/core/pending/5/confirm'] = {};
+    final session = Session(Api('http://test', client: server.client), await SharedPreferences.getInstance());
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: ProposalScreen(session: session, proposal: {
+          'id': 5,
+          'change': {
+            'direction': 'OUT',
+            'dishName': 'Pancakes',
+            'servings': 2,
+            'lines': [
+              {'rawText': '2 eggs', 'ingredientId': 1, 'quantity': 1, 'unit': 'COUNT', 'confidence': 0.9},
+              {'rawText': '1 tbsp oil', 'ingredientId': null, 'quantity': 2.5, 'unit': 'ML', 'confidence': 0.2},
+            ],
+          },
+        }),
+      ),
+    ));
+    await tester.tap(find.widgetWithText(FilledButton, 'Confirm'));
+    await tester.pumpAndSettle();
+
+    final lines = jsonDecode(server.last('PUT', '/api/core/pending/5/lines').body)['lines'] as List;
+    expect(lines.map((l) => l['rawText']), ['2 eggs']);
+    expect(server.last('POST', '/api/core/pending/5/confirm').url.queryParameters['strict'], 'false');
   });
 }

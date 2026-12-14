@@ -13,7 +13,8 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/insights/households/{household}/cook-now")
 class CookNow {
-    record Suggestion(String title, String url, int servings, List<String> missing) {}
+    record Item(String name, BigDecimal quantity, Unit unit) {}
+    record Suggestion(String title, String url, int servings, List<String> missing, List<Item> ingredients) {}
     private static RecipeIngredient ingredient(String name, int quantity, Unit unit) {
         return new RecipeIngredient(name, name, BigDecimal.valueOf(quantity), unit);
     }
@@ -83,6 +84,9 @@ class CookNow {
             };
             if (have == null || have.compareTo(need.amount()) < 0) missing.add(item.name());
         });
-        return new Suggestion(recipe.title(), recipe.url(), recipe.servings() == null ? 1 : recipe.servings(), missing);
+        List<Item> ingredients = recipe.ingredients().stream()
+                .map(line -> new Item(line.name(), line.quantity(), line.unit())).toList();
+        return new Suggestion(recipe.title(), recipe.url(), recipe.servings() == null ? 1 : recipe.servings(), missing,
+                ingredients);
     }
 }

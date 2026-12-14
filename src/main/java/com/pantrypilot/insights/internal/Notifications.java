@@ -4,6 +4,7 @@ import com.pantrypilot.shared.CatalogService;
 import com.pantrypilot.shared.HouseholdAccess;
 import com.pantrypilot.shared.InventoryQuery;
 import com.pantrypilot.shared.StockItem;
+import com.pantrypilot.shared.events.ChangeUndone;
 import com.pantrypilot.shared.events.DishCooked;
 import com.pantrypilot.shared.events.ItemConsumed;
 import com.pantrypilot.shared.events.ItemDiscarded;
@@ -39,6 +40,7 @@ import org.springframework.web.server.ResponseStatusException;
  *   <li>{@link ItemConsumed} / {@link ItemDiscarded}: when that was the last of an
  *       ingredient the person can see, "You have run out of eggs" to that person
  *       only, so other members' private items never show up in someone else's feed.</li>
+ *   <li>{@link ChangeUndone}: an undone meal's "cooked" notice is removed.</li>
  * </ul>
  */
 @Service
@@ -49,6 +51,7 @@ class Notifications {
     private static final Logger log = LoggerFactory.getLogger(Notifications.class);
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("EEE d MMM", Locale.US);
     static final int FEED_SIZE = 50;
+    private static final String COOKED_KEY = "txn#";
 
     private final JdbcClient db;
     private final CatalogService catalog;
@@ -85,7 +88,14 @@ class Notifications {
         String cost = event.ingredientCost() == null || event.ingredientCost().signum() == 0 ? ""
                 : ", $" + event.ingredientCost().setScale(2, RoundingMode.HALF_UP) + " of ingredients";
         add(event.householdId(), null, "COOKED", who + " cooked " + event.dishName() + " (" + servings + cost + ").",
-                null, event.at());
+                COOKED_KEY + event.txnId(), event.at());
+    }
+
+    /** An undone meal was never cooked, so its notice leaves the feed. */
+    @EventListener
+    void undone(ChangeUndone event) {
+        db.sql("delete from insights_notification where household_id = ? and kind = 'COOKED' and dedupe_key = ?")
+                .param(event.householdId()).param(COOKED_KEY + event.undoneTxnId()).update();
     }
 
     @EventListener
