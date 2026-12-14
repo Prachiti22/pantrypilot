@@ -11,6 +11,7 @@ import com.pantrypilot.shared.RecipeExtractionException;
 import com.pantrypilot.shared.RecipeExtractor;
 import com.pantrypilot.shared.RecipeIngredient;
 import com.pantrypilot.shared.Source;
+import com.pantrypilot.shared.Unit;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.net.URI;
@@ -110,12 +111,18 @@ public class RecipeLinkService implements RecipeExtractor {
 
         List<DetectedLine> detected = new ArrayList<>();
         List<String> withoutAmount = new ArrayList<>();
+        List<String> rounded = new ArrayList<>();
         for (RecipeIngredient ingredient : recipe.ingredients()) {
             if (ingredient.quantity() == null) {
                 withoutAmount.add(ingredient.name());
                 continue;
             }
             BigDecimal scaled = IngredientLineParser.tidy(ingredient.quantity().multiply(factor));
+            if (ingredient.unit() == Unit.COUNT && scaled.signum() > 0 && scaled.stripTrailingZeros().scale() > 0) {
+                BigDecimal whole = scaled.setScale(0, RoundingMode.HALF_UP).max(BigDecimal.ONE);
+                rounded.add(ingredient.name() + " " + scaled.toPlainString() + " to " + whole.toPlainString());
+                scaled = whole;
+            }
             if (scaled.signum() <= 0) {
                 withoutAmount.add(ingredient.name());
                 continue;
@@ -123,6 +130,9 @@ public class RecipeLinkService implements RecipeExtractor {
             detected.add(new DetectedLine(
                     ingredient.rawText(), ingredient.name(), scaled, ingredient.unit(), null,
                     extraction.method().confidence, null));
+        }
+        if (!rounded.isEmpty()) {
+            warnings.add("Rounded to whole items: " + String.join(", ", rounded) + ".");
         }
         if (!withoutAmount.isEmpty()) {
             warnings.add("No amount given, not deducted: " + String.join(", ", withoutAmount) + ".");

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../api.dart';
 import '../session.dart';
 import '../widgets.dart';
 
@@ -81,10 +82,12 @@ class _ProposalScreenState extends State<ProposalScreen> {
                 await api.post('/api/core/pending/$id/reject');
                 return;
               }
-              if (edited) {
+              final keep = [for (var i = 0; i < lines.length; i++) if (lines[i]['ingredientId'] != null) i];
+              if (keep.isEmpty) throw ApiException(422, 'None of these items are in the catalog. Reject it instead.');
+              if (edited || keep.length < lines.length) {
                 await api.put('/api/core/pending/$id/lines', {
                   'lines': [
-                    for (var i = 0; i < lines.length; i++)
+                    for (final i in keep)
                       {
                         'rawText': lines[i]['rawText'],
                         'ingredientId': lines[i]['ingredientId'],

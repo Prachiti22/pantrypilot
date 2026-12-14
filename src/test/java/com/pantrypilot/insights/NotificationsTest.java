@@ -90,6 +90,22 @@ class NotificationsTest {
     }
 
     @Test
+    void undoingAMealRemovesItsCookedNotice() throws Exception {
+        Home home = home();
+        String core = "/api/core/households/" + home.id();
+        call(post(core + "/stock-in"), home.admin(), "{\"lines\":[{\"name\":\"egg\",\"quantity\":6,\"unit\":\"COUNT\"}]}");
+        call(post(core + "/consume"), home.admin(),
+                "{\"dishName\":\"Omelette\",\"servings\":1,\"lines\":[{\"name\":\"egg\",\"quantity\":2,\"unit\":\"COUNT\"}]}");
+        long pancakes = call(post(core + "/consume"), home.admin(),
+                "{\"dishName\":\"Pancakes\",\"servings\":2,\"lines\":[{\"name\":\"egg\",\"quantity\":1,\"unit\":\"COUNT\"}]}")
+                .get("txnId").asLong();
+        assertThat(feed(home.id(), home.member())).hasSize(2);
+
+        call(post(core + "/changes/" + pancakes + "/undo"), home.admin(), null);
+        assertThat(feed(home.id(), home.member())).containsExactly("Demo User cooked Omelette (1 serving).");
+    }
+
+    @Test
     void onlyMembersCanReadTheFeed() throws Exception {
         Home home = home();
         mvc.perform(get("/api/insights/households/" + home.id() + "/notifications").param("userId", "99999"))

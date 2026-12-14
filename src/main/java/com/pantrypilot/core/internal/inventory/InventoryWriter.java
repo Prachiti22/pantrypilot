@@ -7,6 +7,7 @@ import com.pantrypilot.core.internal.catalog.IngredientRepository;
 import com.pantrypilot.core.internal.catalog.StorageLocation;
 import com.pantrypilot.shared.QuantityService;
 import com.pantrypilot.shared.Unit;
+import com.pantrypilot.shared.events.ChangeUndone;
 import com.pantrypilot.shared.events.DishCooked;
 import com.pantrypilot.shared.events.InventoryChanged;
 import com.pantrypilot.shared.events.ItemConsumed;
@@ -206,7 +207,7 @@ public class InventoryWriter {
         if (dishName != null && !dishName.isBlank() && type == EntryType.CONSUME) {
             int made = servings == null || servings < 1 ? 1 : servings;
             cookEvents.save(new CookEvent(txn, dishName, made, cost));
-            events.add(new DishCooked(householdId, userId, dishName, made, cost, at));
+            events.add(new DishCooked(householdId, userId, dishName, made, cost, at, txn.getId()));
         }
         events.addAll(changed(householdId, touched, txn));
         return new Applied(txn.getId(), cost, List.copyOf(shortfalls), events);
@@ -283,7 +284,9 @@ public class InventoryWriter {
             ledger.save(new LedgerEntry(undo, lot, EntryType.UNDO, reverse));
             touched.add(lot.getIngredientId());
         }
-        return new Applied(undo.getId(), BigDecimal.ZERO.setScale(2), List.of(), changed(householdId, touched, undo));
+        List<Object> events = changed(householdId, touched, undo);
+        events.add(new ChangeUndone(householdId, userId, txnId, undo.getCreatedAt()));
+        return new Applied(undo.getId(), BigDecimal.ZERO.setScale(2), List.of(), events);
     }
 
     // ---- helpers --------------------------------------------------------------

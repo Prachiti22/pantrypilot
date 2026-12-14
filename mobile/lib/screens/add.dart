@@ -22,10 +22,23 @@ class AddScreen extends StatefulWidget {
 class _AddScreenState extends State<AddScreen> {
   final picker = ImagePicker();
   final jobs = <Map<String, dynamic>>[];
+  final dismissed = <Object?>{};
   Timer? poll;
 
   Session get session => widget.session;
   int get household => widget.household.id;
+
+  @override
+  void initState() {
+    super.initState();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(AddScreen old) {
+    super.didUpdateWidget(old);
+    if (old.household.id != household) _sync();
+  }
 
   @override
   void dispose() {
@@ -33,26 +46,44 @@ class _AddScreenState extends State<AddScreen> {
     super.dispose();
   }
 
+  static bool _running(Map<String, dynamic> job) => job['status'] == 'QUEUED' || job['status'] == 'RUNNING';
+
   void _track(Map<String, dynamic> job) {
     setState(() => jobs.insert(0, job));
-    poll ??= Timer.periodic(const Duration(seconds: 2), (_) => _refreshJobs());
+    poll ??= Timer.periodic(const Duration(seconds: 2), (_) => _sync());
   }
 
-  Future<void> _refreshJobs() async {
-    final running = jobs.where((j) => j['status'] == 'QUEUED' || j['status'] == 'RUNNING').toList();
-    if (running.isEmpty) {
-      poll?.cancel();
-      poll = null;
-      return;
-    }
-    for (final job in running) {
-      try {
-        final next = await session.api.get('/api/ai/jobs/${job['id']}') as Map<String, dynamic>;
-        if (!mounted) return;
-        setState(() => jobs[jobs.indexWhere((j) => j['id'] == job['id'])] = next);
-      } catch (_) {
-        // Try again on the next tick.
+  /// Shows jobs still working, results still waiting in the review queue, and recent failures,
+  /// so a status never outlives the proposal it points to.
+  Future<void> _sync() async {
+    try {
+      final results = await Future.wait([
+        session.api.get('/api/ai/jobs', {'householdId': household}),
+        session.api.get('/api/core/pending', {'householdId': household}),
+      ]);
+      final waiting = {
+        for (final p in results[1] as List)
+          if (p['state'] == 'PENDING') p['id'],
+      };
+      final recent = DateTime.now().subtract(const Duration(minutes: 15));
+      final shown = [
+        for (final j in (results[0] as List).cast<Map<String, dynamic>>())
+          if (!dismissed.contains(j['id']) &&
+              (_running(j) ||
+              (j['status'] == 'SUCCEEDED' && waiting.contains(j['pendingChangeId'])) ||
+              (j['status'] == 'FAILED' && (DateTime.tryParse('${j['createdAt']}')?.isAfter(recent) ?? false))))
+            j,
+      ];
+      if (!mounted) return;
+      setState(() => jobs
+        ..clear()
+        ..addAll(shown));
+      if (!shown.any(_running)) {
+        poll?.cancel();
+        poll = null;
       }
+    } catch (_) {
+      // Try again on the next tick or visit.
     }
   }
 
@@ -110,8 +141,11 @@ class _AddScreenState extends State<AddScreen> {
     if (saved == true && mounted) toast(context, adding ? 'Added to the pantry' : 'Taken out of the pantry');
   }
 
-  Future<void> _review() => Navigator.push(
-      context, MaterialPageRoute(builder: (_) => ReviewQueue(session: session, household: household)));
+  Future<void> _review() async {
+    await Navigator.push(
+        context, MaterialPageRoute(builder: (_) => ReviewQueue(session: session, household: household)));
+    await _sync();
+  }
 
   @override
   Widget build(BuildContext context) => ListView(padding: const EdgeInsets.only(bottom: 24), children: [
@@ -169,7 +203,17 @@ class _AddScreenState extends State<AddScreen> {
               },
               title: Text('${_jobName('${job['type']}')}: ${_status('${job['status']}')}'),
               subtitle: job['error'] != null ? Text('${job['error']}') : null,
-              trailing: job['status'] == 'SUCCEEDED' ? TextButton(onPressed: _review, child: const Text('Review')) : null,
+              trailing: switch ('${job['status']}') {
+                'SUCCEEDED' => TextButton(onPressed: _review, child: const Text('Review')),
+                'FAILED' => IconButton(
+                    tooltip: 'Dismiss',
+                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: () => setState(() {
+                          dismissed.add(job['id']);
+                          jobs.remove(job);
+                        })),
+                _ => null,
+              },
             ),
         ]),
       ]);
